@@ -9,7 +9,7 @@ import { VmWareConsoleClientService } from './vmware-console-client.service';
 import { WmksLoaderService } from './wmks-loader.service';
 import { provideConsoleForge } from '../../../config/provide-console-forge';
 import { WmksConnectionState, WmksEvents } from '../../../shims/vmware-mks.models';
-import { FakeWmks, installFakeWmks } from '../../../shims/vmware-wmks.fake';
+import { FakeWmks, FakeWmksClient, flushMicrotasks, installFakeWmks } from '../../../shims/vmware-wmks.fake';
 
 describe('VmWareConsoleClientService', () => {
   let service: VmWareConsoleClientService;
@@ -128,5 +128,66 @@ describe('VmWareConsoleClientService teardown during connect', () => {
 
     await service.disconnect();
     await connecting;
+  });
+});
+
+/** Connects a fresh service to a fake WMKS client and reports it connected. */
+async function connectToFakeWmks(hostElement: HTMLElement, fake: FakeWmks): Promise<{ service: VmWareConsoleClientService; client: FakeWmksClient }> {
+  const service = TestBed.inject(VmWareConsoleClientService);
+  const connecting = service.connect("wss://example.test/ticket/x", { hostElement });
+  await flushMicrotasks();
+  const client = fake.created.at(-1)!;
+  client.state = WmksConnectionState.CONNECTED;
+  client.emit(WmksEvents.CONNECTION_STATE_CHANGE, { state: WmksConnectionState.CONNECTED });
+  await connecting;
+  return { service, client };
+}
+
+describe('VmWareConsoleClientService keyboard input', () => {
+  let fake: FakeWmks;
+  let hostElement: HTMLElement;
+  let service: VmWareConsoleClientService;
+  let client: FakeWmksClient;
+
+  beforeEach(async () => {
+    fake = installFakeWmks();
+    TestBed.configureTestingModule({
+      providers: [
+        provideConsoleForge(),
+        VmWareConsoleClientService,
+        { provide: WmksLoaderService, useValue: { ensureLoaded: () => Promise.resolve() } }
+      ]
+    });
+    hostElement = document.createElement("div");
+    hostElement.id = "cf-test-keyboard-host";
+    document.body.appendChild(hostElement);
+    ({ service, client } = await connectToFakeWmks(hostElement, fake));
+  });
+
+  afterEach(async () => {
+    await service.dispose();
+    hostElement.remove();
+    fake.uninstall();
+  });
+
+  it('keeps leading and trailing spaces in single-line text', async () => {
+    await service.sendKeyboardInput("  pass word ");
+    expect(client.sentInput).toEqual(["  pass word "]);
+  });
+
+  it('sends one Enter per line when the text ends with a newline', async () => {
+    await service.sendKeyboardInput("first\nsecond\n");
+    expect(client.sentInput).toEqual(["first\n", "second\n"]);
+  });
+
+  it('treats a Windows line ending as a single Enter', async () => {
+    await service.sendKeyboardInput("first\r\nsecond");
+    expect(client.sentInput.join("")).not.toContain("\r");
+    expect(client.sentInput).toEqual(["first\n", "second\n"]);
+  });
+
+  it('keeps the Enter on single-line text that ends with a newline', async () => {
+    await service.sendKeyboardInput("password\n");
+    expect(client.sentInput).toEqual(["password\n"]);
   });
 });

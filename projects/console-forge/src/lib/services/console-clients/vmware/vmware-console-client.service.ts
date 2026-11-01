@@ -254,14 +254,18 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
       throw new Error("Can't resolve WMKS client; can't send clipboard text.");
     }
 
-    const lines = text.trim().split("\n");
-    if (lines.length === 1) {
-      this.wmksClient.sendInputString(lines[0])
-    } else {
-      for (const line of text.split("\n")) {
-        this.wmksClient.sendInputString(`${line}\n`);
-        await new Promise(r => setTimeout(r, 40));
-      }
+    // send the text as typed: spaces are significant (passwords), and a Windows line ending is one Enter, not two
+    const normalized = text.replace(/\r\n?/g, "\n");
+    if (!normalized.includes("\n")) {
+      this.wmksClient.sendInputString(normalized);
+      return;
+    }
+
+    // every line is followed by Enter, so a trailing newline doesn't add an extra empty line
+    const lines = (normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized).split("\n");
+    for (const line of lines) {
+      this.wmksClient.sendInputString(`${line}\n`);
+      await new Promise(r => setTimeout(r, 40));
     }
   }
 
