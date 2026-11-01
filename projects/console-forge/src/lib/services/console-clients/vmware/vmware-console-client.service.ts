@@ -48,6 +48,12 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
   /** Settles an in-flight connect promise when a teardown means no SDK event will ever arrive. */
   private settlePendingConnect?: () => void;
 
+  /** Kept as one function so the exact listener added on connect is the one removed on disconnect. */
+  private readonly handleWindowSizeChange = () => this._needsCanvasSizeUpdate.next();
+
+  /** Removes the focus/blur listeners added to the current canvas. */
+  private removeCanvasListeners?: () => void;
+
   public readonly clientType: ConsoleClientType = "vmware";
   private readonly _connectionStatus = signal<ConsoleConnectionStatus>("disconnected")
   public readonly connectionStatus = this._connectionStatus.asReadonly();
@@ -143,6 +149,10 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
         allowMobileExtendedKeypad: false
       };
 
+      // a client left over from a connection the SDK dropped still owns the host element's widget; reusing the
+      // element without destroying it would stack this attempt's handlers on top of the old ones
+      this.teardownWmksClient();
+
       this.logger.log(LogLevel.DEBUG, "Creating WMKS client...", options.hostElement.id, wmksOptions);
       this.wmksClient = createWmksClient(options.hostElement.id, wmksOptions)
         .register(WmksEvents.CONNECTION_STATE_CHANGE, (ev, data) => {
@@ -219,11 +229,7 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
 
     const settle = this.settlePendingConnect;
     this.settlePendingConnect = undefined;
-
-    if (this.wmksClient) {
-      this.wmksClient.disconnect();
-      this.wmksClient = undefined;
-    }
+    this.teardownWmksClient();
 
     settle?.();
     return Promise.resolve();
@@ -289,11 +295,7 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
 
     const settle = this.settlePendingConnect;
     this.settlePendingConnect = undefined;
-
-    if (this.wmksClient) {
-      this.wmksClient.destroy();
-      this.wmksClient = undefined;
-    }
+    this.teardownWmksClient();
 
     settle?.();
     return Promise.resolve();
@@ -309,29 +311,28 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
       this.logger.log(LogLevel.WARNING, "Couldn't resolve the document for host event listening.");
     }
 
-    this.document.addEventListener("fullscreenchange", this.handleWindowSizeChange.bind(this));
-    this.document.addEventListener("resize", this.handleWindowSizeChange.bind(this));
+    // a repeat CONNECTED for the same client mustn't stack a second set of listeners
+    this.removeHostListeners();
+    this.document.addEventListener("fullscreenchange", this.handleWindowSizeChange);
+    this.document.addEventListener("resize", this.handleWindowSizeChange);
 
     if (!this.window) {
       this.logger.log(LogLevel.WARNING, "Couldn't resolve the window for host event listening.");
     }
 
-    this.window.addEventListener("resize", this.handleWindowSizeChange.bind(this));
+    this.window.addEventListener("resize", this.handleWindowSizeChange);
 
     // also listen for canvas events i guess because it matters or something i hate everything
     const canvas = hostElement.querySelector("canvas");
     if (canvas) {
-      canvas.addEventListener("blur", () => {
-        if (this.wmksClient) {
-          this.wmksClient.ungrab();
-        }
-      });
-
-      canvas.addEventListener("focus", () => {
-        if (this.wmksClient) {
-          this.wmksClient.grab();
-        }
-      })
+      const onBlur = () => this.wmksClient?.ungrab();
+      const onFocus = () => this.wmksClient?.grab();
+      canvas.addEventListener("blur", onBlur);
+      canvas.addEventListener("focus", onFocus);
+      this.removeCanvasListeners = () => {
+        canvas.removeEventListener("blur", onBlur);
+        canvas.removeEventListener("focus", onFocus);
+      };
     }
 
     // SDK 2.2.0 never forwards Caps Lock / Num Lock / Scroll Lock keypresses to the guest, so patch that
@@ -373,12 +374,37 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
   }
 
   private doPostDisconnectionConfig() {
-    this.document.removeEventListener("fullscreenchange", this.handleWindowSizeChange.bind(this));
-    this.document.removeEventListener("resize", this.handleWindowSizeChange.bind(this));
+    this.removeHostListeners();
   }
 
-  private handleWindowSizeChange() {
-    this._needsCanvasSizeUpdate.next();
+  private removeHostListeners() {
+    this.document.removeEventListener("fullscreenchange", this.handleWindowSizeChange);
+    this.document.removeEventListener("resize", this.handleWindowSizeChange);
+    this.window?.removeEventListener("resize", this.handleWindowSizeChange);
+    this.removeCanvasListeners?.();
+    this.removeCanvasListeners = undefined;
+  }
+
+  /**
+   * Fully releases the current WMKS client. `disconnect` alone leaves the SDK's widget, canvas, and event
+   * bindings on the host element, and the next client created there would inherit them.
+   */
+  private teardownWmksClient() {
+    this.removeHostListeners();
+
+    const client = this.wmksClient;
+    this.wmksClient = undefined;
+    if (!client) {
+      return;
+    }
+
+    try {
+      client.disconnect();
+      client.destroy();
+    }
+    catch (err) {
+      this.logger.log(LogLevel.WARNING, "Couldn't cleanly tear down the WMKS client.", err);
+    }
   }
 
   private shouldChangeResolution(settings: ConsoleUserSettings): boolean {

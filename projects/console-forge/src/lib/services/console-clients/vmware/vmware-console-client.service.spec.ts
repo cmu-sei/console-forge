@@ -9,6 +9,8 @@ import { VmWareConsoleClientService } from './vmware-console-client.service';
 import { WmksLoaderService } from './wmks-loader.service';
 import { provideConsoleForge } from '../../../config/provide-console-forge';
 import { WmksConnectionState, WmksEvents } from '../../../shims/vmware-mks.models';
+import { ClipboardService } from '../../clipboard/clipboard.service';
+import { UserSettingsService } from '../../user-settings.service';
 import { FakeWmks, FakeWmksClient, flushMicrotasks, installFakeWmks } from '../../../shims/vmware-wmks.fake';
 
 describe('VmWareConsoleClientService', () => {
@@ -189,5 +191,114 @@ describe('VmWareConsoleClientService keyboard input', () => {
   it('keeps the Enter on single-line text that ends with a newline', async () => {
     await service.sendKeyboardInput("password\n");
     expect(client.sentInput).toEqual(["password\n"]);
+  });
+});
+
+describe('VmWareConsoleClientService across reconnects', () => {
+  let fake: FakeWmks;
+  let hostElement: HTMLElement;
+  let services: VmWareConsoleClientService[];
+  let activeListeners: Set<string>;
+  let restoreListenerTracking: () => void;
+
+  /** Tracks which listeners are still attached to a target, the same way the browser matches them for removal. */
+  function trackListeners(target: EventTarget, label: string): () => void {
+    const add = target.addEventListener;
+    const remove = target.removeEventListener;
+    const ids = new Map<unknown, number>();
+    const key = (type: string, listener: unknown) => {
+      if (!ids.has(listener)) ids.set(listener, ids.size);
+      return `${label}:${type}:${ids.get(listener)}`;
+    };
+
+    target.addEventListener = function (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) {
+      activeListeners.add(key(type, listener));
+      return add.call(this, type, listener, options);
+    };
+    target.removeEventListener = function (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions) {
+      activeListeners.delete(key(type, listener));
+      return remove.call(this, type, listener, options);
+    };
+
+    return () => {
+      target.addEventListener = add;
+      target.removeEventListener = remove;
+    };
+  }
+
+  const ourListeners = (...types: string[]) => [...activeListeners].filter(entry => types.some(type => entry.includes(`:${type}:`)));
+
+  beforeEach(() => {
+    fake = installFakeWmks();
+    services = [];
+    activeListeners = new Set();
+    TestBed.configureTestingModule({
+      providers: [
+        provideConsoleForge(),
+        VmWareConsoleClientService,
+        { provide: WmksLoaderService, useValue: { ensureLoaded: () => Promise.resolve() } }
+      ]
+    });
+    hostElement = document.createElement("div");
+    hostElement.id = "cf-test-reconnect-host";
+    document.body.appendChild(hostElement);
+    const restoreWindow = trackListeners(window, "window");
+    const restoreDocument = trackListeners(document, "document");
+    restoreListenerTracking = () => { restoreWindow(); restoreDocument(); };
+  });
+
+  afterEach(async () => {
+    restoreListenerTracking();
+    for (const service of services) await service.dispose();
+    hostElement.remove();
+    fake.uninstall();
+  });
+
+  async function connect() {
+    const result = await connectToFakeWmks(hostElement, fake);
+    services.push(result.service);
+    return result;
+  }
+
+  it('removes its window and document listeners on disconnect', async () => {
+    const { service } = await connect();
+    expect(ourListeners("resize", "fullscreenchange").length).toBeGreaterThan(0);
+
+    await service.disconnect();
+
+    expect(ourListeners("resize", "fullscreenchange")).toEqual([]);
+  });
+
+  it('grabs input once per canvas focus after reconnecting', async () => {
+    const { service } = await connect();
+    await service.disconnect();
+    const { client } = await connectToFakeWmks(hostElement, fake);
+
+    client.canvas!.dispatchEvent(new FocusEvent("focus"));
+
+    expect(client.grabCalls).toBe(1);
+  });
+
+  it('copies console clipboard text once after reconnecting', async () => {
+    const copyText = spyOn(TestBed.inject(ClipboardService), "copyText").and.resolveTo();
+    TestBed.inject(UserSettingsService).patch({ console: { allowCopyToLocalClipboard: true } });
+    const { service } = await connect();
+    await service.disconnect();
+    const { client } = await connectToFakeWmks(hostElement, fake);
+
+    client.emit(WmksEvents.COPY, "copied on the VM");
+
+    expect(copyText).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts a fresh WMKS widget after the SDK reports a dropped connection', async () => {
+    const { client: first } = await connect();
+    first.emit(WmksEvents.CONNECTION_STATE_CHANGE, { state: WmksConnectionState.DISCONNECTED });
+    const { client: second } = await connectToFakeWmks(hostElement, fake);
+
+    second.canvas!.dispatchEvent(new FocusEvent("focus"));
+
+    expect(first.destroyCalled).toBeTrue();
+    expect(second.grabCalls).toBe(1);
   });
 });

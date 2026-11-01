@@ -26,6 +26,7 @@ export interface FakeWmksClient {
   api: FakeWmksApi;
   canvas?: HTMLCanvasElement;
   connectCalls: string[];
+  /** Every handler bound to the client's widget, including those of earlier clients sharing it. */
   handlers: Record<string, FakeWmksHandler[]>;
   disconnectCalled: boolean;
   destroyCalled: boolean;
@@ -35,7 +36,7 @@ export interface FakeWmksClient {
   setOptionCalls: [string, unknown][];
   sentInput: string[];
   state: string;
-  /** Invokes every handler registered for the event, as the SDK would. */
+  /** Invokes every handler bound to the widget for the event, as the SDK would. */
   emit(event: string, data: unknown): void;
 }
 
@@ -44,29 +45,47 @@ export interface FakeWmks {
   uninstall(): void;
 }
 
+interface FakeWmksWidget {
+  canvas?: HTMLCanvasElement;
+  handlers: Record<string, FakeWmksHandler[]>;
+}
+
 /**
- * Installs a fake `window.WMKS`. Like the real SDK, each `createWMKS` appends a canvas to the host element
- * (found by id) and `destroy` removes it.
+ * Installs a fake `window.WMKS` which models how SDK 2.2.0 treats the host element:
+ * - `createWMKS` builds a widget (and its canvas) on the host the first time. Called again on a host whose
+ *   widget was never destroyed, it reuses that widget and canvas, and the new client's handlers are bound
+ *   alongside the old client's, which keep firing.
+ * - `disconnect` closes the connection but leaves the widget in place; only `destroy` removes it.
  */
 export function installFakeWmks(): FakeWmks {
   const created: FakeWmksClient[] = [];
+  const widgets = new Map<string, FakeWmksWidget>();
   const sdkHost = window as unknown as { WMKS?: unknown };
 
   sdkHost.WMKS = {
     version: "2.2.0",
     createWMKS: (hostElementId: string, options?: Record<string, unknown>) => {
-      const host = document.getElementById(hostElementId);
-      const canvas = host ? document.createElement("canvas") : undefined;
-      if (host && canvas) {
-        host.appendChild(canvas);
+      let widget = widgets.get(hostElementId);
+      if (!widget) {
+        const host = document.getElementById(hostElementId);
+        const newCanvas = host ? document.createElement("canvas") : undefined;
+        if (host && newCanvas) {
+          host.appendChild(newCanvas);
+        }
+
+        widget = { canvas: newCanvas, handlers: {} };
+        widgets.set(hostElementId, widget);
       }
+
+      const canvas = widget.canvas;
+      const liveWidget = widget;
 
       const client: FakeWmksClient = {
         hostElementId,
         options: { ...(options || {}) },
         canvas,
         connectCalls: [],
-        handlers: {},
+        handlers: liveWidget.handlers,
         disconnectCalled: false,
         destroyCalled: false,
         grabCalls: 0,
@@ -99,8 +118,13 @@ export function installFakeWmks(): FakeWmks {
         destroy: () => {
           client.destroyCalled = true;
           client.state = "disconnected";
-          client.handlers = {};
-          client.canvas?.remove();
+          for (const event of Object.keys(liveWidget.handlers)) {
+            delete liveWidget.handlers[event];
+          }
+          liveWidget.canvas?.remove();
+          if (widgets.get(hostElementId) === liveWidget) {
+            widgets.delete(hostElementId);
+          }
         },
         grab: () => { client.grabCalls++; },
         ungrab: () => { client.ungrabCalls++; },
