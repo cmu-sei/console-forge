@@ -50,17 +50,21 @@ export class ClipboardService {
     return this.document?.defaultView?.navigator?.clipboard;
   }
 
-  private writeToClipboard(item: ClipboardItem, isAutoCopy: boolean) {
+  /**
+   * Resolves once the item is on the clipboard and rejects if it couldn't be written. Every failure, including
+   * a browser without the clipboard API (any non-secure origin), arrives as a rejection rather than a throw.
+   */
+  private async writeToClipboard(item: ClipboardItem, isAutoCopy: boolean): Promise<void> {
     const clipboard = this.getClipboard();
-    if (!clipboard) {
-      throw new Error("Can't access the clipboard to write content");
+    if (!clipboard?.write) {
+      throw new Error("Can't access the clipboard to write content. Browsers only allow it on secure (https) origins.");
     }
 
     if (isAutoCopy && !this.userSettings.settings().console.allowCopyToLocalClipboard) {
       throw new Error("User has disabled ConsoleForge's access to their local clipboard.");
     }
 
-    clipboard.write([item]);
+    await clipboard.write([item]);
     this._localClipboardContentWritten.update(() => item);
   }
 }

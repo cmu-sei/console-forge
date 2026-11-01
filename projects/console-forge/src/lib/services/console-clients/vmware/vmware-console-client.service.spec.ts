@@ -291,6 +291,16 @@ describe('VmWareConsoleClientService across reconnects', () => {
     expect(copyText).toHaveBeenCalledTimes(1);
   });
 
+  it('still reports console clipboard text when the browser has no clipboard API', async () => {
+    // navigator.clipboard is undefined on non-secure (plain http) origins
+    spyOnProperty(navigator, "clipboard").and.returnValue(undefined as unknown as Clipboard);
+    TestBed.inject(UserSettingsService).patch({ console: { allowCopyToLocalClipboard: true } });
+    const { service, client } = await connect();
+
+    expect(() => client.emit(WmksEvents.COPY, "copied on the VM")).not.toThrow();
+    expect(service.consoleClipboardUpdated()).toBe("copied on the VM");
+  });
+
   it('starts a fresh WMKS widget after the SDK reports a dropped connection', async () => {
     const { client: first } = await connect();
     first.emit(WmksEvents.CONNECTION_STATE_CHANGE, { state: WmksConnectionState.DISCONNECTED });

@@ -251,7 +251,8 @@ export class VncConsoleClientService implements ConsoleClientService, OnDestroy 
       }
 
       if (ev.detail.text) {
-        this.clipboardService.copyText(ev.detail.text, true);
+        this.clipboardService.copyText(ev.detail.text, true)
+          .catch(err => this.logger.log(LogLevel.WARNING, "Couldn't copy the console's clipboard text to the local clipboard.", err));
       }
     });
   }

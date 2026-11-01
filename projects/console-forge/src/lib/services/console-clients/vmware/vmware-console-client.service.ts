@@ -199,7 +199,8 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
 
           // if enabled in config and permitted by the user, copy text to local clipboard
           if (!this.cfConfig.disabledFeatures.clipboard && this.userSettings.settings().console.allowCopyToLocalClipboard) {
-            this.clipboardService.copyText(data, true);
+            this.clipboardService.copyText(data, true)
+              .catch(err => this.logger.log(LogLevel.WARNING, "Couldn't copy the console's clipboard text to the local clipboard.", err));
           }
         })
         .register(WmksEvents.ERROR, (ev, data) => {

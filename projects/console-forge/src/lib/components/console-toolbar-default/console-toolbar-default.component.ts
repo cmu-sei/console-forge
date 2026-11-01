@@ -16,6 +16,8 @@ import { ClipboardService } from '../../services/clipboard/clipboard.service';
 import { PicoCssService } from '../../services/pico-css.service';
 import { ApplyToolbarThemeDirective } from '../../directives/apply-toolbar-theme.directive';
 import { ConsoleNetworkConnectionRequest } from '../../models/console-network-connection-request';
+import { LoggerService } from '../../services/logger.service';
+import { LogLevel } from '../../models/log-level';
 
 @Component({
   selector: 'cf-console-toolbar-default',
@@ -47,6 +49,7 @@ export class ConsoleToolbarDefaultComponent implements AfterViewInit, ConsoleToo
   // services and viewkids
   protected readonly cfConfig = inject(ConsoleForgeConfig);
   private readonly clipboardService = inject(ClipboardService);
+  private readonly logger = inject(LoggerService);
   protected readonly clipboardTextInput = viewChild<ElementRef>("clipboardText");
   private readonly picoCssService = inject(PicoCssService);
   private readonly hostElement = inject(ElementRef<HTMLElement>);
@@ -85,8 +88,15 @@ export class ConsoleToolbarDefaultComponent implements AfterViewInit, ConsoleToo
     }
   }
 
-  protected handleClipboardCopyLastText(text: string) {
-    this.clipboardService.copyText(text, false);
+  protected async handleClipboardCopyLastText(text: string) {
+    try {
+      await this.clipboardService.copyText(text, false);
+    }
+    catch (err) {
+      this.logger.log(LogLevel.WARNING, "Couldn't copy the console's clipboard text to the local clipboard.", err);
+      return;
+    }
+
     this.didCopyRemoteClipboard.set(true);
     if (this.copyConfirmTimer) {
       clearTimeout(this.copyConfirmTimer);
