@@ -84,7 +84,8 @@ export class ConsoleTileComponent {
     await this.consoleClient.connect(connectionConfig.url, {
       autoFocusOnConnect: false,
       credentials: connectionConfig.credentials,
-      hostElement: hostElement
+      hostElement: hostElement,
+      isViewOnly: true
     });
 
     await this.consoleClient.setIsViewOnly(true);

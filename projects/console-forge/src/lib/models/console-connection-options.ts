@@ -10,4 +10,6 @@ export interface ConsoleConnectionOptions {
     backgroundStyle?: string;
     credentials?: ConsoleCredentials;
     hostElement: HTMLElement;
+    /** Start the connection view-only. Clients which can't enforce it still avoid changing the remote session (e.g. its resolution). */
+    isViewOnly?: boolean;
 }

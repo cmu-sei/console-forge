@@ -15,7 +15,8 @@ import { WmksLoaderService } from '../../services/console-clients/vmware/wmks-lo
 import { ConsoleTileComponent } from '../console-tile/console-tile.component';
 import { ConsoleComponentConfig } from '../../models/console-component-config';
 import { WmksConnectionState, WmksEvents } from '../../shims/vmware-mks.models';
-import { FakeWmks, flushMicrotasks, installFakeWmks } from '../../shims/vmware-wmks.fake';
+import { FakeWmks, FakeWmksClient, flushMicrotasks, installFakeWmks } from '../../shims/vmware-wmks.fake';
+import { UserSettingsService } from '../../services/user-settings.service';
 
 @Component({
     template: `<cf-console [config]="consoleConfig" [autoConnect]="false" />`,
@@ -157,5 +158,89 @@ describe('ConsoleComponent with several consoles on a page', () => {
         expect(injectors.length).toBe(2);
         const sameInstance = injectors[0].get(VncConsoleClientService) === injectors[1].get(VncConsoleClientService);
         expect(sameInstance).toBeFalse();
+    });
+});
+
+@Component({
+    template: `
+        <cf-console [config]="config" [autoConnect]="false" [isViewOnly]="viewOnly()" />
+        <cf-console-tile [config]="tileConfig()" />`,
+    imports: [ConsoleComponent, ConsoleTileComponent]
+})
+class ViewOnlyHostComponent {
+    viewOnly = signal(true);
+    config: ConsoleComponentConfig = { url: "wss://example.test/vm", consoleClientType: "vmware" };
+    tileConfig = signal<ConsoleComponentConfig | undefined>(undefined);
+    console = viewChild.required(ConsoleComponent);
+}
+
+describe('ConsoleComponent view-only VMware consoles', () => {
+    let fixture: ComponentFixture<ViewOnlyHostComponent>;
+    let fake: FakeWmks;
+
+    const resizeRequests = (client: FakeWmksClient) => [
+        client.options["changeResolution"],
+        ...client.setOptionCalls.filter(([name]) => name === "changeResolution").map(([, value]) => value)
+    ];
+
+    beforeEach(async () => {
+        fake = installFakeWmks();
+        await TestBed
+            .configureTestingModule({
+                imports: [ViewOnlyHostComponent],
+                providers: [
+                    provideConsoleForge(),
+                    { provide: WmksLoaderService, useValue: { ensureLoaded: () => Promise.resolve() } }
+                ]
+            })
+            .compileComponents();
+
+        fixture = TestBed.createComponent(ViewOnlyHostComponent);
+        fixture.detectChanges();
+    });
+
+    afterEach(() => {
+        fixture.destroy();
+        fake.uninstall();
+    });
+
+    it('never lets a view-only console resize the guest', async () => {
+        void fixture.componentInstance.console().connect(fixture.componentInstance.config);
+        await flushMicrotasks();
+        fake.created[0].emit(WmksEvents.CONNECTION_STATE_CHANGE, { state: WmksConnectionState.CONNECTED });
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        // a settings change must not turn resizing back on either
+        TestBed.inject(UserSettingsService).patch({ console: { attemptRemoteSessionResize: true } });
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        expect(resizeRequests(fake.created[0])).not.toContain(true);
+    });
+
+    it('resizes the guest again once the console leaves view-only', async () => {
+        void fixture.componentInstance.console().connect(fixture.componentInstance.config);
+        await flushMicrotasks();
+        fake.created[0].emit(WmksEvents.CONNECTION_STATE_CHANGE, { state: WmksConnectionState.CONNECTED });
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        fixture.componentInstance.viewOnly.set(false);
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        expect(resizeRequests(fake.created[0]).at(-1)).toBeTrue();
+    });
+
+    it('never lets a console tile resize the guest', async () => {
+        fixture.componentInstance.tileConfig.set({ url: "wss://example.test/tile", consoleClientType: "vmware" });
+        fixture.detectChanges();
+        await flushMicrotasks();
+        fake.created[0].emit(WmksEvents.CONNECTION_STATE_CHANGE, { state: WmksConnectionState.CONNECTED });
+        await flushMicrotasks();
+        fixture.detectChanges();
+
+        expect(resizeRequests(fake.created[0])).not.toContain(true);
     });
 });

@@ -254,6 +254,7 @@ export class ConsoleComponent implements OnDestroy {
         autoFocusOnConnect: config.autoFocusOnConnect,
         credentials: config.credentials,
         hostElement: this.consoleHostElement().nativeElement,
+        isViewOnly: untracked(() => this.isViewOnly()),
       });
     }
     catch (err) {

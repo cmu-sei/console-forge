@@ -37,6 +37,8 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
   private readonly window = inject(WINDOW);
   private readonly wmksLoader = inject(WmksLoaderService);
   private wmksClient?: WmksClient;
+  /** A view-only console only watches, so it never asks the guest to change resolution. */
+  private isViewOnly = false;
   /** Identifies the current connect attempt, so an attempt suspended on the SDK load can tell it was superseded. */
   private connectAttempt = 0;
 
@@ -100,6 +102,7 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
     }
 
     this.logger.log(LogLevel.DEBUG, "Connecting to WMKS...", options);
+    this.isViewOnly = !!options.isViewOnly;
     const attempt = ++this.connectAttempt;
     this._connectionStatus.update(() => "connecting");
 
@@ -129,7 +132,7 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
       this.settlePendingConnect = resolve;
 
       const wmksOptions: WmksClientCreateOptions = {
-        changeResolution: true,
+        changeResolution: this.shouldChangeResolution(this.userSettings.settings()),
         rescale: false,
         useNativePixels: true,
         useVNCHandshake: false,
@@ -270,6 +273,9 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
     if (isViewOnly) {
       this.logger.log(LogLevel.INFO, "A 'view-only' request was issued, but this isn't directly supported at the protocol level for VMWare. The ConsoleComponent will do its best to make the console canvas view-only. Request:", isViewOnly);
     }
+
+    this.isViewOnly = isViewOnly;
+    this.wmksClient?.setOption("changeResolution", this.shouldChangeResolution(this.userSettings.settings()));
     return Promise.resolve();
   }
 
@@ -371,12 +377,16 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
     this._needsCanvasSizeUpdate.next();
   }
 
+  private shouldChangeResolution(settings: ConsoleUserSettings): boolean {
+    return settings.console.attemptRemoteSessionResize && !this.isViewOnly;
+  }
+
   private updateFromUserSettings(settings: ConsoleUserSettings) {
     if (!this.wmksClient) {
       return;
     }
 
-    this.wmksClient.setOption("changeResolution", settings.console.attemptRemoteSessionResize);
+    this.wmksClient.setOption("changeResolution", this.shouldChangeResolution(settings));
     this.wmksClient.setOption("rescale", settings.console.scaleToCanvasHostSize);
     this.wmksClient.updateScreen();
   }
