@@ -233,6 +233,26 @@ describe('ConsoleComponent view-only VMware consoles', () => {
         expect(resizeRequests(fake.created[0]).at(-1)).toBeTrue();
     });
 
+    it('takes focus away from the canvas when the console becomes view-only', async () => {
+        fixture.componentInstance.viewOnly.set(false);
+        fixture.detectChanges();
+        void fixture.componentInstance.console().connect(fixture.componentInstance.config);
+        await flushMicrotasks();
+        fake.created[0].emit(WmksEvents.CONNECTION_STATE_CHANGE, { state: WmksConnectionState.CONNECTED });
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        const canvas = fake.created[0].canvas!;
+        canvas.focus();
+        expect(document.activeElement).toBe(canvas);
+
+        fixture.componentInstance.viewOnly.set(true);
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        expect(document.activeElement).not.toBe(canvas);
+    });
+
     it('never lets a console tile resize the guest', async () => {
         fixture.componentInstance.tileConfig.set({ url: "wss://example.test/tile", consoleClientType: "vmware" });
         fixture.detectChanges();

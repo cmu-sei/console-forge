@@ -163,6 +163,11 @@ export class ConsoleComponent implements OnDestroy {
           // we need to manage the canvas' tabIndex because the current console client doesn't support
           // a view-only mode inherently
           canvas.tabIndex = isViewOnly ? -1 : 0;
+
+          // a tabIndex of -1 only stops new focus; a canvas which already has it would keep taking keystrokes
+          if (isViewOnly && this.document.activeElement === canvas) {
+            canvas.blur();
+          }
         }
       }
     });
