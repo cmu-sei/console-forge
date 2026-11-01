@@ -236,8 +236,8 @@ export class ConsoleComponent implements OnDestroy {
       throw new Error("Couldn't resolve the console host before connection.");
     }
 
-    // resolve the console type from component settings + defaults
-    const clientType = this.consoleForgeConfig.defaultConsoleClientType || config.consoleClientType;
+    // resolve the console type: the console's own type wins, then the configured default (same order as ConsoleTileComponent)
+    const clientType = config.consoleClientType || this.consoleForgeConfig.defaultConsoleClientType;
     if (!clientType) {
       throw new Error("Couldn't resolve the console client type. Did you specify a default using provideConsoleForgeConfig or pass a console type to this component?");
     }

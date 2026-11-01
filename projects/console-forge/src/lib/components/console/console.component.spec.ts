@@ -244,3 +244,39 @@ describe('ConsoleComponent view-only VMware consoles', () => {
         expect(resizeRequests(fake.created[0])).not.toContain(true);
     });
 });
+
+describe('ConsoleComponent client type resolution', () => {
+    let fixture: ComponentFixture<TestHostComponent>;
+    let factoryGet: jasmine.Spy;
+
+    beforeEach(async () => {
+        await TestBed
+            .configureTestingModule({
+                imports: [TestHostComponent],
+                providers: [provideConsoleForge({ defaultConsoleClientType: "vmware" })]
+            })
+            .compileComponents();
+
+        const client = {
+            connectionStatus: signal("disconnected"),
+            supportedFeatures: signal({}),
+            consoleClipboardUpdated: signal(""),
+            connect: () => Promise.resolve(),
+            dispose: () => Promise.resolve()
+        } as unknown as ConsoleClientService;
+        factoryGet = spyOn(TestBed.inject(ConsoleClientFactoryService), "get").and.returnValue(client);
+
+        fixture = TestBed.createComponent(TestHostComponent);
+        fixture.detectChanges();
+    });
+
+    it('lets a console\'s own client type override the configured default', async () => {
+        await fixture.componentInstance.console()!.connect({ url: "wss://example.test/vnc", consoleClientType: "vnc" });
+        expect(factoryGet.calls.mostRecent().args[0]).toBe("vnc");
+    });
+
+    it('falls back to the configured default when the console has no type', async () => {
+        await fixture.componentInstance.console()!.connect({ url: "wss://example.test/vm" });
+        expect(factoryGet.calls.mostRecent().args[0]).toBe("vmware");
+    });
+});
