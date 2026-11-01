@@ -9,13 +9,14 @@ import { VmWareConsoleClientService } from './vmware-console-client.service';
 import { WmksLoaderService } from './wmks-loader.service';
 import { provideConsoleForge } from '../../../config/provide-console-forge';
 import { WmksConnectionState, WmksEvents } from '../../../shims/vmware-mks.models';
+import { FakeWmks, installFakeWmks } from '../../../shims/vmware-wmks.fake';
 
 describe('VmWareConsoleClientService', () => {
   let service: VmWareConsoleClientService;
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [provideConsoleForge()]
+      providers: [provideConsoleForge(), VmWareConsoleClientService]
     });
     service = TestBed.inject(VmWareConsoleClientService);
   });
@@ -25,55 +26,9 @@ describe('VmWareConsoleClientService', () => {
   });
 });
 
-interface FakeWmksClient {
-  options: unknown;
-  connectCalls: string[];
-  handlers: Record<string, (ev: unknown, data: unknown) => void>;
-  disconnectCalled: boolean;
-}
-
-interface FakeWmksApi {
-  register(event: string, handler: (ev: unknown, data: unknown) => void): FakeWmksApi;
-  connect(url: string): void;
-  disconnect(): void;
-  destroy(): void;
-  updateScreen(): void;
-  getConnectionState(): string;
-}
-
-function installFakeWmks(): { created: FakeWmksClient[] } {
-  const created: FakeWmksClient[] = [];
-
-  // the SDK is a browser global the loader injects at runtime, so a fake has to be installed in its place
-  const sdkHost = window as unknown as { WMKS?: unknown };
-  sdkHost.WMKS = {
-    version: "2.2.0",
-    createWMKS: (_hostElementId: string, options: unknown) => {
-      const client: FakeWmksClient = { options, connectCalls: [], handlers: {}, disconnectCalled: false };
-      created.push(client);
-
-      const api: FakeWmksApi = {
-        register: (event: string, handler: (ev: unknown, data: unknown) => void) => {
-          client.handlers[event] = handler;
-          return api;
-        },
-        connect: (url: string) => { client.connectCalls.push(url); },
-        disconnect: () => { client.disconnectCalled = true; },
-        destroy: () => { /* no-op */ },
-        updateScreen: () => { /* no-op */ },
-        getConnectionState: () => "connecting"
-      };
-
-      return api;
-    }
-  };
-
-  return { created };
-}
-
 describe('VmWareConsoleClientService teardown during connect', () => {
   let service: VmWareConsoleClientService;
-  let fake: { created: FakeWmksClient[] };
+  let fake: FakeWmks;
   let releaseLoader: () => void;
   let failLoader: (err: Error) => void;
   let hostElement: HTMLElement;
@@ -88,6 +43,7 @@ describe('VmWareConsoleClientService teardown during connect', () => {
     TestBed.configureTestingModule({
       providers: [
         provideConsoleForge(),
+        VmWareConsoleClientService,
         { provide: WmksLoaderService, useValue: { ensureLoaded: () => loading } }
       ]
     });
@@ -101,8 +57,7 @@ describe('VmWareConsoleClientService teardown during connect', () => {
   afterEach(() => {
     hostElement.remove();
     // the SDK global is installed only for these tests and must not leak into other specs
-    const sdkHost = window as unknown as { WMKS?: unknown };
-    delete sdkHost.WMKS;
+    fake.uninstall();
   });
 
   it('does not create a client when disconnected while the SDK loads', async () => {
@@ -133,8 +88,7 @@ describe('VmWareConsoleClientService teardown during connect', () => {
     expect(fake.created[0].disconnectCalled).toBeTrue();
 
     // the SDK's own state change arrives after the caller already tore the attempt down
-    fake.created[0].handlers[WmksEvents.CONNECTION_STATE_CHANGE](
-      {}, { state: WmksConnectionState.DISCONNECTED });
+    fake.created[0].emit(WmksEvents.CONNECTION_STATE_CHANGE, { state: WmksConnectionState.DISCONNECTED });
 
     await expectAsync(connecting).toBeResolved();
     expect(service.connectionStatus()).toBe("disconnected");
@@ -158,8 +112,7 @@ describe('VmWareConsoleClientService teardown during connect', () => {
     await first;
     const second = service.connect("wss://example.test/second", { hostElement });
     for (let tick = 0; tick < 10 && fake.created.length < 2; tick++) await Promise.resolve();
-    fake.created[0].handlers[WmksEvents.CONNECTION_STATE_CHANGE](
-      {}, { state: WmksConnectionState.DISCONNECTED });
+    fake.created[0].emit(WmksEvents.CONNECTION_STATE_CHANGE, { state: WmksConnectionState.DISCONNECTED });
     expect(service.connectionStatus()).toBe("connecting");
     await service.disconnect();
     await second;

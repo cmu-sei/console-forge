@@ -4,7 +4,7 @@
 //  ===END LICENSE===
 
 import { DOCUMENT } from '@angular/common';
-import { effect, inject, Injectable, signal, untracked } from '@angular/core';
+import { effect, inject, Injectable, OnDestroy, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop"
 import { debounceTime, Subject } from 'rxjs';
 import { ConsoleClientService } from '../console-client.service';
@@ -25,8 +25,9 @@ import { ConsoleUserSettings } from '../../../models/console-user-settings';
 import { UuidService } from '../../uuid.service';
 import { WmksLoaderService } from "./wmks-loader.service";
 
-@Injectable({ providedIn: 'root' })
-export class VmWareConsoleClientService implements ConsoleClientService {
+// provided per console component (see consoleClientProviders), never at the root: each instance holds one connection
+@Injectable()
+export class VmWareConsoleClientService implements ConsoleClientService, OnDestroy {
   private readonly cfConfig = inject(ConsoleForgeConfig);
   private readonly clipboardService = inject(ClipboardService);
   private readonly logger = inject(LoggerService);
@@ -286,6 +287,11 @@ export class VmWareConsoleClientService implements ConsoleClientService {
 
     settle?.();
     return Promise.resolve();
+  }
+
+  public ngOnDestroy(): void {
+    // the hosting component is going away, so its connection goes with it
+    void this.dispose();
   }
 
   private doPostConnectionConfig(hostElement: HTMLElement) {

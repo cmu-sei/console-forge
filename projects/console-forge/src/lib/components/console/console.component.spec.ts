@@ -6,9 +6,16 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConsoleComponent } from './console.component';
 import { provideConsoleForge } from '../../config/provide-console-forge';
-import { Component, signal, viewChild } from '@angular/core';
+import { Component, signal, viewChild, viewChildren } from '@angular/core';
+import { By } from '@angular/platform-browser';
 import { ConsoleClientFactoryService } from '../../services/console-clients/console-client-factory.service';
 import { ConsoleClientService } from '../../services/console-clients/console-client.service';
+import { VncConsoleClientService } from '../../services/console-clients/vnc-console-client/vnc-console-client.service';
+import { WmksLoaderService } from '../../services/console-clients/vmware/wmks-loader.service';
+import { ConsoleTileComponent } from '../console-tile/console-tile.component';
+import { ConsoleComponentConfig } from '../../models/console-component-config';
+import { WmksConnectionState, WmksEvents } from '../../shims/vmware-mks.models';
+import { FakeWmks, flushMicrotasks, installFakeWmks } from '../../shims/vmware-wmks.fake';
 
 @Component({
     template: `<cf-console [config]="consoleConfig" [autoConnect]="false" />`,
@@ -59,5 +66,96 @@ describe('ConsoleComponent', () => {
         rejectFirst(new Error("Old connection failed"));
         await first;
         expect(failures).not.toHaveBeenCalled();
+    });
+});
+
+@Component({
+    template: `
+        @if (showFirst()) {
+            <cf-console [config]="firstConfig" [autoConnect]="false" />
+        }
+        <cf-console [config]="secondConfig" [autoConnect]="false" />
+        <cf-console-tile [config]="tileConfig()" />`,
+    imports: [ConsoleComponent, ConsoleTileComponent]
+})
+class TwoConsolesHostComponent {
+    showFirst = signal(true);
+    firstConfig: ConsoleComponentConfig = { url: "wss://example.test/first", consoleClientType: "vmware" };
+    secondConfig: ConsoleComponentConfig = { url: "wss://example.test/second", consoleClientType: "vmware" };
+    tileConfig = signal<ConsoleComponentConfig | undefined>(undefined);
+    consoles = viewChildren(ConsoleComponent);
+}
+
+describe('ConsoleComponent with several consoles on a page', () => {
+    let fixture: ComponentFixture<TwoConsolesHostComponent>;
+    let fake: FakeWmks;
+
+    beforeEach(async () => {
+        fake = installFakeWmks();
+        await TestBed
+            .configureTestingModule({
+                imports: [TwoConsolesHostComponent],
+                providers: [
+                    provideConsoleForge(),
+                    { provide: WmksLoaderService, useValue: { ensureLoaded: () => Promise.resolve() } }
+                ]
+            })
+            .compileComponents();
+
+        fixture = TestBed.createComponent(TwoConsolesHostComponent);
+        fixture.detectChanges();
+    });
+
+    afterEach(() => {
+        fixture.destroy();
+        fake.uninstall();
+    });
+
+    it('gives each VMware console its own WMKS client', async () => {
+        const [first, second] = fixture.componentInstance.consoles();
+        void first.connect(fixture.componentInstance.firstConfig);
+        await flushMicrotasks();
+        void second.connect(fixture.componentInstance.secondConfig);
+        await flushMicrotasks();
+        expect(fake.created.length).toBe(2);
+        fake.created[0].emit(WmksEvents.CONNECTION_STATE_CHANGE, { state: WmksConnectionState.CONNECTED });
+        fake.created[1].emit(WmksEvents.CONNECTION_STATE_CHANGE, { state: WmksConnectionState.CONNECTED });
+        fixture.detectChanges();
+
+        const statuses: (string | undefined)[] = [];
+        second.connectionStatusChanged.subscribe(status => statuses.push(status));
+
+        // closing the first console must leave the second one alone
+        fixture.componentInstance.showFirst.set(false);
+        fixture.detectChanges();
+        await flushMicrotasks();
+        fixture.detectChanges();
+
+        expect(fake.created[0].destroyCalled).toBeTrue();
+        expect(fake.created[1].destroyCalled).toBeFalse();
+        expect(statuses).not.toContain("disconnected");
+    });
+
+    it('gives a console tile a client separate from the consoles', async () => {
+        const [, second] = fixture.componentInstance.consoles();
+        void second.connect(fixture.componentInstance.secondConfig);
+        await flushMicrotasks();
+        fake.created[0].emit(WmksEvents.CONNECTION_STATE_CHANGE, { state: WmksConnectionState.CONNECTED });
+
+        fixture.componentInstance.tileConfig.set({ url: "wss://example.test/tile", consoleClientType: "vmware" });
+        fixture.detectChanges();
+        await flushMicrotasks();
+
+        expect(fake.created.length).toBe(2);
+        await second.disconnect();
+        expect(fake.created[1].disconnectCalled).toBeFalse();
+        expect(fake.created[1].destroyCalled).toBeFalse();
+    });
+
+    it('gives each console its own VNC client', () => {
+        const injectors = fixture.debugElement.queryAll(By.directive(ConsoleComponent)).map(el => el.injector);
+        expect(injectors.length).toBe(2);
+        const sameInstance = injectors[0].get(VncConsoleClientService) === injectors[1].get(VncConsoleClientService);
+        expect(sameInstance).toBeFalse();
     });
 });

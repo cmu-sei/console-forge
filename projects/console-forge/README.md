@@ -179,6 +179,10 @@ Supported versions are `jquery@>=3.7.0 <4.0.0` and `jquery-ui@>=1.14.0 <2.0.0`. 
 
 If either dependency is missing when a VMWare console connects, ConsoleForge logs a warning naming which one, so the failure is diagnosable instead of surfacing as an error inside `wmks.min.js`.
 
+### Several VMWare consoles on one page
+
+Each `cf-console` and `cf-console-tile` gets its own console client, so connecting, disconnecting, or closing one console doesn't affect the others. The HTML Console SDK itself still gives every console canvas the same fixed element ID (`mainCanvas`) and builds its on-screen function-key pad under another (`fnKeyPad`), so page-level CSS or scripts which select those IDs only reach the first console. Select through the console's host element instead.
+
 # Building ConsoleForge
 
 You can build your own copy of ConsoleForge using the Angular CLI (currently, 19+). Just clone:

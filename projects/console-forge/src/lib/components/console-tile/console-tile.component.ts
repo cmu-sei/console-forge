@@ -1,13 +1,13 @@
 // Copyright 2026 Carnegie Mellon University. All Rights Reserved.
 // Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
 
-import { Component, computed, effect, ElementRef, inject, input, output, viewChild } from '@angular/core';
+import { Component, computed, effect, ElementRef, inject, Injector, input, output, viewChild } from '@angular/core';
 import { ConsoleStatusComponent } from '../console-status/console-status.component';
 import { ConsoleComponentConfig } from '../../models/console-component-config';
 import { ConsoleConnectionStatus } from '../../models/console-connection-status';
 import { ConsoleClientService } from '../../services/console-clients/console-client.service';
 import { ConsoleForgeConfig } from '../../config/console-forge-config';
-import { ConsoleClientFactoryService } from '../../services/console-clients/console-client-factory.service';
+import { consoleClientProviders, ConsoleClientFactoryService } from '../../services/console-clients/console-client-factory.service';
 import { UuidService } from '../../services/uuid.service';
 import { LoggerService } from '../../services/logger.service';
 import { LogLevel } from '../../models/log-level';
@@ -16,6 +16,10 @@ import { LogLevel } from '../../models/log-level';
   selector: 'cf-console-tile',
   imports: [
     ConsoleStatusComponent
+  ],
+  providers: [
+    // each tile gets its own client so it doesn't share a connection with other tiles or consoles
+    ...consoleClientProviders
   ],
   templateUrl: './console-tile.component.html',
   styleUrl: './console-tile.component.scss'
@@ -29,6 +33,7 @@ export class ConsoleTileComponent {
 
   private readonly cfConfig = inject(ConsoleForgeConfig);
   private readonly consoleClientFactory = inject(ConsoleClientFactoryService);
+  private readonly injector = inject(Injector);
   private readonly consoleHostElement = viewChild<ElementRef<HTMLElement>>("consoleHost");
   private readonly logger = inject(LoggerService);
   private readonly uuids = inject(UuidService);
@@ -75,7 +80,7 @@ export class ConsoleTileComponent {
       throw new Error("Couldn't resolve the console host before connection.");
     }
 
-    this.consoleClient = this.consoleClientFactory.get(this.consoleClientType()!);
+    this.consoleClient = this.consoleClientFactory.get(this.consoleClientType()!, this.injector);
     await this.consoleClient.connect(connectionConfig.url, {
       autoFocusOnConnect: false,
       credentials: connectionConfig.credentials,
