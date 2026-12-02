@@ -18,18 +18,18 @@ export class ClipboardService {
   private _localClipboardContentWritten = signal<ClipboardItem | undefined>(undefined);
   public localClipboardContentWritten = this._localClipboardContentWritten.asReadonly();
 
-  public copyBlob(blob: Blob) {
+  public async copyBlob(blob: Blob): Promise<void> {
     // We don't have any cases where we autocopy blobs for now, so we just pass false here
     return this.writeToClipboard(new ClipboardItem({ [blob.type]: blob }), false);
   }
 
   /**
-   * Copy text to the local user's clipboard.
+   * Copy text to the local user's clipboard. Failing to build the clipboard item (no ClipboardItem on a non-secure origin) is a rejection, like any other failure.
    * @param text Copy this text content to the local user's clipboard
    * @param isAutoCopy Express whether this copy operation is something manually initiated by the user, or is an automatic copy triggered by, for example, a console client's clipboard events.
    * @returns
    */
-  public copyText(text: string, isAutoCopy: boolean) {
+  public async copyText(text: string, isAutoCopy: boolean): Promise<void> {
     return this.writeToClipboard(getClipboardItemFromText(text), isAutoCopy);
   }
 

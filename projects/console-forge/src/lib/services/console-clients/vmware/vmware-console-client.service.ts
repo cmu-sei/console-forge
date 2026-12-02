@@ -291,15 +291,7 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
   }
 
   public dispose(): Promise<void> {
-    this.cancelledAttempt = this.connectAttempt;
-    this._connectionStatus.update(() => "disconnected");
-
-    const settle = this.settlePendingConnect;
-    this.settlePendingConnect = undefined;
-    this.teardownWmksClient();
-
-    settle?.();
-    return Promise.resolve();
+    return this.disconnect();
   }
 
   public ngOnDestroy(): void {

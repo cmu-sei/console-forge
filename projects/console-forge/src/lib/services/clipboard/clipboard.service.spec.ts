@@ -50,4 +50,18 @@ describe('ClipboardService', () => {
     expect(() => copying = service.copyText("hello", true)).not.toThrow();
     await expectAsync(copying as Promise<void>).toBeRejected();
   });
+
+  it('rejects rather than throwing when the browser has no ClipboardItem', async () => {
+    const host = window as unknown as { ClipboardItem?: unknown };
+    const original = host.ClipboardItem;
+    host.ClipboardItem = undefined;
+
+    try {
+      let copying: unknown;
+      expect(() => copying = service.copyBlob(new Blob(["x"], { type: "image/png" }))).not.toThrow();
+      await expectAsync(copying as Promise<void>).toBeRejected();
+    } finally {
+      host.ClipboardItem = original;
+    }
+  });
 });
