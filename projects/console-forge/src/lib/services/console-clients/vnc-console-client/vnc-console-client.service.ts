@@ -3,7 +3,7 @@
 //  Released under an MIT (SEI)-style license. See the LICENSE.md file for license information.
 //  ===END LICENSE===
 
-import { effect, inject, Injectable, signal } from '@angular/core';
+import { effect, inject, Injectable, OnDestroy, signal } from '@angular/core';
 import NoVncClient, { NoVncOptions } from '@novnc/novnc/lib/rfb';
 import { ConsoleForgeConfig } from '../../../config/console-forge-config';
 import { ConsoleClientType } from '../../../models/console-client-type';
@@ -24,8 +24,9 @@ import { ConsoleUserSettings } from '../../../models/console-user-settings';
 const noVncModule = NoVncClient as unknown as typeof NoVncClient | { default: typeof NoVncClient };
 const NoVncClientCtor = typeof noVncModule === "function" ? noVncModule : noVncModule.default;
 
-@Injectable({ providedIn: 'root' })
-export class VncConsoleClientService implements ConsoleClientService {
+// provided per console component (see consoleClientProviders), never at the root: each instance holds one connection
+@Injectable()
+export class VncConsoleClientService implements ConsoleClientService, OnDestroy {
   public readonly clientType: ConsoleClientType = "vnc";
   private readonly _consoleClipboardUpdated = signal<string>("");
   public readonly consoleClipboardUpdated = this._consoleClipboardUpdated.asReadonly();
@@ -162,6 +163,13 @@ export class VncConsoleClientService implements ConsoleClientService {
     return await this.disconnect();
   }
 
+  public ngOnDestroy(): void {
+    // the hosting component is going away, so its connection goes with it (it may have disposed this already)
+    if (this.noVncClient) {
+      void this.dispose();
+    }
+  }
+
   public async sendClipboardText(text: string) {
     if (!this.noVncClient) {
       throw new Error("VNC client isn't connected; can't send clipboard text.");
@@ -245,7 +253,8 @@ export class VncConsoleClientService implements ConsoleClientService {
       }
 
       if (ev.detail.text) {
-        this.clipboardService.copyText(ev.detail.text, true);
+        this.clipboardService.copyText(ev.detail.text, true)
+          .catch(err => this.logger.log(LogLevel.WARNING, "Couldn't copy the console's clipboard text to the local clipboard.", err));
       }
     });
   }

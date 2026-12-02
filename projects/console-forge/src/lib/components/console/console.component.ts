@@ -4,10 +4,10 @@
 //  ===END LICENSE===
 
 import { DOCUMENT } from '@angular/common';
-import { Component, computed, effect, ElementRef, inject, input, OnDestroy, output, signal, Type, untracked, viewChild } from '@angular/core';
+import { Component, computed, effect, ElementRef, inject, Injector, input, OnDestroy, output, signal, Type, untracked, viewChild } from '@angular/core';
 import { ConsoleComponentConfig } from '../../models/console-component-config';
 import { ConsoleClientService } from '../../services/console-clients/console-client.service';
-import { ConsoleClientFactoryService } from '../../services/console-clients/console-client-factory.service';
+import { consoleClientProviders, ConsoleClientFactoryService } from '../../services/console-clients/console-client-factory.service';
 import { ConsoleForgeConfig } from '../../config/console-forge-config';
 import { UuidService } from '../../services/uuid.service';
 import { LoggerService } from '../../services/logger.service';
@@ -40,7 +40,9 @@ import { ApplyToolbarThemeDirective } from '../../directives/apply-toolbar-theme
   ],
   providers: [
     // the console component has access to the canvas which is injected by 
-    CanvasService
+    CanvasService,
+    // each console gets its own client so consoles on the same page don't share a connection
+    ...consoleClientProviders
   ],
   styleUrl: './console.component.scss',
   templateUrl: './console.component.html',
@@ -77,6 +79,7 @@ export class ConsoleComponent implements OnDestroy {
   private readonly consoleForgeConfig = inject(ConsoleForgeConfig);
   private readonly document = inject(DOCUMENT);
   private readonly fullscreen = inject(FullScreenService);
+  private readonly injector = inject(Injector);
   private readonly logger = inject(LoggerService);
   private readonly userSettingsService = inject(UserSettingsService);
   private readonly uuids = inject(UuidService);
@@ -160,6 +163,11 @@ export class ConsoleComponent implements OnDestroy {
           // we need to manage the canvas' tabIndex because the current console client doesn't support
           // a view-only mode inherently
           canvas.tabIndex = isViewOnly ? -1 : 0;
+
+          // a tabIndex of -1 only stops new focus; a canvas which already has it would keep taking keystrokes
+          if (isViewOnly && this.document.activeElement === canvas) {
+            canvas.blur();
+          }
         }
       }
     });
@@ -233,13 +241,13 @@ export class ConsoleComponent implements OnDestroy {
       throw new Error("Couldn't resolve the console host before connection.");
     }
 
-    // resolve the console type from component settings + defaults
-    const clientType = this.consoleForgeConfig.defaultConsoleClientType || config.consoleClientType;
+    // resolve the console type: the console's own type wins, then the configured default (same order as ConsoleTileComponent)
+    const clientType = config.consoleClientType || this.consoleForgeConfig.defaultConsoleClientType;
     if (!clientType) {
       throw new Error("Couldn't resolve the console client type. Did you specify a default using provideConsoleForgeConfig or pass a console type to this component?");
     }
 
-    const client = this.consoleClientFactory.get(clientType);
+    const client = this.consoleClientFactory.get(clientType, this.injector);
     this.consoleClient.update(() => client);
 
     // connect deliberately doesn't rethrow: a client failure is reported once, through an ERROR log plus
@@ -251,6 +259,7 @@ export class ConsoleComponent implements OnDestroy {
         autoFocusOnConnect: config.autoFocusOnConnect,
         credentials: config.credentials,
         hostElement: this.consoleHostElement().nativeElement,
+        isViewOnly: untracked(() => this.isViewOnly()),
       });
     }
     catch (err) {
