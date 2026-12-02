@@ -182,6 +182,9 @@ describe('ConsoleComponent view-only VMware consoles', () => {
         client.options["changeResolution"],
         ...client.setOptionCalls.filter(([name]) => name === "changeResolution").map(([, value]) => value)
     ];
+    // the SDK gates its resize requests on fitGuest, which it only derives from changeResolution when it is created
+    const fitGuestSettings = (client: FakeWmksClient) =>
+        client.setOptionCalls.filter(([name]) => name === "fitGuest").map(([, value]) => value);
 
     beforeEach(async () => {
         fake = installFakeWmks();
@@ -217,6 +220,7 @@ describe('ConsoleComponent view-only VMware consoles', () => {
         await fixture.whenStable();
 
         expect(resizeRequests(fake.created[0])).not.toContain(true);
+        expect(fitGuestSettings(fake.created[0])).not.toContain(true);
     });
 
     it('resizes the guest again once the console leaves view-only', async () => {
@@ -231,6 +235,7 @@ describe('ConsoleComponent view-only VMware consoles', () => {
         await fixture.whenStable();
 
         expect(resizeRequests(fake.created[0]).at(-1)).toBeTrue();
+        expect(fitGuestSettings(fake.created[0]).at(-1)).toBeTrue();
     });
 
     it('takes focus away from the canvas when the console becomes view-only', async () => {

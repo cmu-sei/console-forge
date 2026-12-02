@@ -164,8 +164,10 @@ export class VncConsoleClientService implements ConsoleClientService, OnDestroy 
   }
 
   public ngOnDestroy(): void {
-    // the hosting component is going away, so its connection goes with it
-    void this.dispose();
+    // the hosting component is going away, so its connection goes with it (it may have disposed this already)
+    if (this.noVncClient) {
+      void this.dispose();
+    }
   }
 
   public async sendClipboardText(text: string) {

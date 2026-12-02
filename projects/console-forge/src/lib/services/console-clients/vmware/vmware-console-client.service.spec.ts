@@ -120,6 +120,19 @@ describe('VmWareConsoleClientService teardown during connect', () => {
     await second;
   });
 
+  it('lets the caller of an abandoned connect carry on when a newer connect starts', async () => {
+    const first = service.connect("wss://example.test/first", { hostElement });
+    releaseLoader();
+    for (let tick = 0; tick < 10 && fake.created.length === 0; tick++) await Promise.resolve();
+
+    const second = service.connect("wss://example.test/second", { hostElement });
+    for (let tick = 0; tick < 10 && fake.created.length < 2; tick++) await Promise.resolve();
+
+    await expectAsync(first).toBeResolved();
+    await service.disconnect();
+    await second;
+  });
+
   it("tells the SDK not to build its touch keypad, which ConsoleForge has no way to open", async () => {
     const connecting = service.connect("wss://example.test/ticket/x", { hostElement });
     releaseLoader();

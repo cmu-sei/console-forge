@@ -134,6 +134,9 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
       return;
     }
 
+    // a connect still handshaking when this one starts is abandoned below; let whoever awaits it carry on
+    this.settlePendingConnect?.();
+
     return new Promise((resolve, reject) => {
       this.settlePendingConnect = resolve;
 
@@ -286,7 +289,7 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
     }
 
     this.isViewOnly = isViewOnly;
-    this.wmksClient?.setOption("changeResolution", this.shouldChangeResolution(this.userSettings.settings()));
+    this.applyResolutionPolicy(this.userSettings.settings());
     return Promise.resolve();
   }
 
@@ -404,12 +407,22 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
     return settings.console.attemptRemoteSessionResize && !this.isViewOnly;
   }
 
+  /**
+   * SDK 2.2.0 only reads changeResolution when the widget is created (it sets fitGuest from it); the resize requests
+   * themselves are gated by fitGuest, so both options have to follow the policy for a later change to take effect.
+   */
+  private applyResolutionPolicy(settings: ConsoleUserSettings) {
+    const enabled = this.shouldChangeResolution(settings);
+    this.wmksClient?.setOption("changeResolution", enabled);
+    this.wmksClient?.setOption("fitGuest", enabled);
+  }
+
   private updateFromUserSettings(settings: ConsoleUserSettings) {
     if (!this.wmksClient) {
       return;
     }
 
-    this.wmksClient.setOption("changeResolution", this.shouldChangeResolution(settings));
+    this.applyResolutionPolicy(settings);
     this.wmksClient.setOption("rescale", settings.console.scaleToCanvasHostSize);
     this.wmksClient.updateScreen();
   }
