@@ -236,6 +236,9 @@ describe('ConsoleComponent view-only VMware consoles', () => {
 
         expect(resizeRequests(fake.created[0]).at(-1)).toBeTrue();
         expect(fitGuestSettings(fake.created[0]).at(-1)).toBeTrue();
+        // fitGuest has to be on before changeResolution triggers the SDK's resize
+        const calls = fake.created[0].setOptionCalls.map(([name]) => name);
+        expect(calls.lastIndexOf("fitGuest")).toBeLessThan(calls.lastIndexOf("changeResolution"));
     });
 
     it('takes focus away from the canvas when the console becomes view-only', async () => {

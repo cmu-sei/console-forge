@@ -413,8 +413,10 @@ export class VmWareConsoleClientService implements ConsoleClientService, OnDestr
    */
   private applyResolutionPolicy(settings: ConsoleUserSettings) {
     const enabled = this.shouldChangeResolution(settings);
-    this.wmksClient?.setOption("changeResolution", enabled);
+    // fitGuest first: changing changeResolution is what makes the SDK recalculate its size, and it only requests a
+    // resize when fitGuest is already on
     this.wmksClient?.setOption("fitGuest", enabled);
+    this.wmksClient?.setOption("changeResolution", enabled);
   }
 
   private updateFromUserSettings(settings: ConsoleUserSettings) {
