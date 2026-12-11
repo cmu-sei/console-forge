@@ -32,7 +32,7 @@
     "@angular-devkit/build-angular": "^21.2.31",
     "@angular-eslint/eslint-plugin": "^21.4.0",
     "@angular-eslint/eslint-plugin-template": "^21.4.0",
-    "@angular/cli": "^21.2.31",
+    "@angular/cli": "^22.3.1",
     "@angular/compiler-cli": "^21.2.26",
     "@eslint/eslintrc": "^3.3.5",
     "@eslint/js": "^10.0.1",
