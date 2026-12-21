@@ -42,4 +42,4 @@ export enum WmksPosition {
     LEFT_TOP = 1
 }
 
-export type WmksSettableOptions = "changeResolution" | "position" | "rescale"
+export type WmksSettableOptions = "changeResolution" | "fitGuest" | "position" | "rescale"

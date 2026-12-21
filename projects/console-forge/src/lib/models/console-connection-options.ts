@@ -10,4 +10,6 @@ export interface ConsoleConnectionOptions {
     backgroundStyle?: string;
     credentials?: ConsoleCredentials;
     hostElement: HTMLElement;
+    /** Start the connection view-only. Only the VMware client reads this (to avoid resizing the guest); the VNC client applies view-only through setIsViewOnly() once connected. */
+    isViewOnly?: boolean;
 }

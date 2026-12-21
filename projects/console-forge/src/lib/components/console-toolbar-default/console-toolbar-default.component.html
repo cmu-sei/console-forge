@@ -215,7 +215,7 @@
                         <textarea class="clipboard-text" aria-label="Clipboard text" rows="4"
                             placeholder="Enter text to send to the remote clipboard" #clipboardText autofocus></textarea>
                         <button type="submit"
-                            [disabled]="!clipboardText.value || !consoleContext().state.isConnected">Send</button>
+                            [disabled]="!clipboardText.value || !consoleContext().state.isConnected()">Send</button>
                     </fieldset>
                 </form>
             </div>
@@ -267,7 +267,7 @@
                             aria-label="Keyboard text" placeholder="Enter text to send as keyboard input to the console"
                             autofocus [(ngModel)]="keyboardInputText"></textarea>
                         <button type="submit"
-                            [disabled]="!keyboardInputText() || !consoleContext().state.isConnected">Send</button>
+                            [disabled]="!keyboardInputText() || !consoleContext().state.isConnected()">Send</button>
                     </fieldset>
                 </form>
             </div>

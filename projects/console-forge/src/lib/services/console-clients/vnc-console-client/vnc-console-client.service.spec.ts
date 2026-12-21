@@ -17,7 +17,7 @@ describe('VncConsoleClientService', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [provideConsoleForge()]
+      providers: [provideConsoleForge(), VncConsoleClientService]
     });
     service = TestBed.inject(VncConsoleClientService);
     host = document.createElement('div');

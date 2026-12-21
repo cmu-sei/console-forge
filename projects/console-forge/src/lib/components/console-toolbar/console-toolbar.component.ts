@@ -122,8 +122,9 @@ export class ConsoleToolbarComponent {
         throw new Error("Couldn't resolve canvas blob.");
       }
 
-      this.clipboardService.copyBlob(blob);
-      this.screenshotCopied.emit(blob);
+      this.clipboardService.copyBlob(blob)
+        .then(() => this.screenshotCopied.emit(blob))
+        .catch(err => this.logger.log(LogLevel.WARNING, "Couldn't copy the screenshot to the clipboard.", err));
     })
   }
 

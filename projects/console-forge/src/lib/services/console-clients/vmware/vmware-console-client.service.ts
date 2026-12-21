@@ -4,7 +4,7 @@
 //  ===END LICENSE===
 
 import { DOCUMENT } from '@angular/common';
-import { effect, inject, Injectable, signal, untracked } from '@angular/core';
+import { effect, inject, Injectable, OnDestroy, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop"
 import { debounceTime, Subject } from 'rxjs';
 import { ConsoleClientService } from '../console-client.service';
@@ -25,8 +25,9 @@ import { ConsoleUserSettings } from '../../../models/console-user-settings';
 import { UuidService } from '../../uuid.service';
 import { WmksLoaderService } from "./wmks-loader.service";
 
-@Injectable({ providedIn: 'root' })
-export class VmWareConsoleClientService implements ConsoleClientService {
+// provided per console component (see consoleClientProviders), never at the root: each instance holds one connection
+@Injectable()
+export class VmWareConsoleClientService implements ConsoleClientService, OnDestroy {
   private readonly cfConfig = inject(ConsoleForgeConfig);
   private readonly clipboardService = inject(ClipboardService);
   private readonly logger = inject(LoggerService);
@@ -36,6 +37,8 @@ export class VmWareConsoleClientService implements ConsoleClientService {
   private readonly window = inject(WINDOW);
   private readonly wmksLoader = inject(WmksLoaderService);
   private wmksClient?: WmksClient;
+  /** A view-only console only watches, so it never asks the guest to change resolution. */
+  private isViewOnly = false;
   /** Identifies the current connect attempt, so an attempt suspended on the SDK load can tell it was superseded. */
   private connectAttempt = 0;
 
@@ -44,6 +47,12 @@ export class VmWareConsoleClientService implements ConsoleClientService {
 
   /** Settles an in-flight connect promise when a teardown means no SDK event will ever arrive. */
   private settlePendingConnect?: () => void;
+
+  /** Kept as one function so the exact listener added on connect is the one removed on disconnect. */
+  private readonly handleWindowSizeChange = () => this._needsCanvasSizeUpdate.next();
+
+  /** Removes the focus/blur listeners added to the current canvas. */
+  private removeCanvasListeners?: () => void;
 
   public readonly clientType: ConsoleClientType = "vmware";
   private readonly _connectionStatus = signal<ConsoleConnectionStatus>("disconnected")
@@ -99,6 +108,7 @@ export class VmWareConsoleClientService implements ConsoleClientService {
     }
 
     this.logger.log(LogLevel.DEBUG, "Connecting to WMKS...", options);
+    this.isViewOnly = !!options.isViewOnly;
     const attempt = ++this.connectAttempt;
     this._connectionStatus.update(() => "connecting");
 
@@ -124,11 +134,14 @@ export class VmWareConsoleClientService implements ConsoleClientService {
       return;
     }
 
+    // a connect still handshaking when this one starts is abandoned below; let whoever awaits it carry on
+    this.settlePendingConnect?.();
+
     return new Promise((resolve, reject) => {
       this.settlePendingConnect = resolve;
 
       const wmksOptions: WmksClientCreateOptions = {
-        changeResolution: true,
+        changeResolution: this.shouldChangeResolution(this.userSettings.settings()),
         rescale: false,
         useNativePixels: true,
         useVNCHandshake: false,
@@ -138,6 +151,10 @@ export class VmWareConsoleClientService implements ConsoleClientService {
         // define, so the keypad would render below the console with no way to dismiss it.
         allowMobileExtendedKeypad: false
       };
+
+      // a client left over from a connection the SDK dropped still owns the host element's widget; reusing the
+      // element without destroying it would stack this attempt's handlers on top of the old ones
+      this.teardownWmksClient();
 
       this.logger.log(LogLevel.DEBUG, "Creating WMKS client...", options.hostElement.id, wmksOptions);
       this.wmksClient = createWmksClient(options.hostElement.id, wmksOptions)
@@ -185,7 +202,8 @@ export class VmWareConsoleClientService implements ConsoleClientService {
 
           // if enabled in config and permitted by the user, copy text to local clipboard
           if (!this.cfConfig.disabledFeatures.clipboard && this.userSettings.settings().console.allowCopyToLocalClipboard) {
-            this.clipboardService.copyText(data, true);
+            this.clipboardService.copyText(data, true)
+              .catch(err => this.logger.log(LogLevel.WARNING, "Couldn't copy the console's clipboard text to the local clipboard.", err));
           }
         })
         .register(WmksEvents.ERROR, (ev, data) => {
@@ -215,11 +233,7 @@ export class VmWareConsoleClientService implements ConsoleClientService {
 
     const settle = this.settlePendingConnect;
     this.settlePendingConnect = undefined;
-
-    if (this.wmksClient) {
-      this.wmksClient.disconnect();
-      this.wmksClient = undefined;
-    }
+    this.teardownWmksClient();
 
     settle?.();
     return Promise.resolve();
@@ -250,14 +264,18 @@ export class VmWareConsoleClientService implements ConsoleClientService {
       throw new Error("Can't resolve WMKS client; can't send clipboard text.");
     }
 
-    const lines = text.trim().split("\n");
-    if (lines.length === 1) {
-      this.wmksClient.sendInputString(lines[0])
-    } else {
-      for (const line of text.split("\n")) {
-        this.wmksClient.sendInputString(`${line}\n`);
-        await new Promise(r => setTimeout(r, 40));
-      }
+    // send the text as typed: spaces are significant (passwords), and a Windows line ending is one Enter, not two
+    const normalized = text.replace(/\r\n?/g, "\n");
+    if (!normalized.includes("\n")) {
+      this.wmksClient.sendInputString(normalized);
+      return;
+    }
+
+    // every line is followed by Enter, so a trailing newline doesn't add an extra empty line
+    const lines = (normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized).split("\n");
+    for (const line of lines) {
+      this.wmksClient.sendInputString(`${line}\n`);
+      await new Promise(r => setTimeout(r, 40));
     }
   }
 
@@ -269,23 +287,19 @@ export class VmWareConsoleClientService implements ConsoleClientService {
     if (isViewOnly) {
       this.logger.log(LogLevel.INFO, "A 'view-only' request was issued, but this isn't directly supported at the protocol level for VMWare. The ConsoleComponent will do its best to make the console canvas view-only. Request:", isViewOnly);
     }
+
+    this.isViewOnly = isViewOnly;
+    this.applyResolutionPolicy(this.userSettings.settings());
     return Promise.resolve();
   }
 
   public dispose(): Promise<void> {
-    this.cancelledAttempt = this.connectAttempt;
-    this._connectionStatus.update(() => "disconnected");
+    return this.disconnect();
+  }
 
-    const settle = this.settlePendingConnect;
-    this.settlePendingConnect = undefined;
-
-    if (this.wmksClient) {
-      this.wmksClient.destroy();
-      this.wmksClient = undefined;
-    }
-
-    settle?.();
-    return Promise.resolve();
+  public ngOnDestroy(): void {
+    // the hosting component is going away, so its connection goes with it
+    void this.dispose();
   }
 
   private doPostConnectionConfig(hostElement: HTMLElement) {
@@ -293,29 +307,28 @@ export class VmWareConsoleClientService implements ConsoleClientService {
       this.logger.log(LogLevel.WARNING, "Couldn't resolve the document for host event listening.");
     }
 
-    this.document.addEventListener("fullscreenchange", this.handleWindowSizeChange.bind(this));
-    this.document.addEventListener("resize", this.handleWindowSizeChange.bind(this));
+    // a repeat CONNECTED for the same client mustn't stack a second set of listeners
+    this.removeHostListeners();
+    this.document.addEventListener("fullscreenchange", this.handleWindowSizeChange);
+    this.document.addEventListener("resize", this.handleWindowSizeChange);
 
     if (!this.window) {
       this.logger.log(LogLevel.WARNING, "Couldn't resolve the window for host event listening.");
     }
 
-    this.window.addEventListener("resize", this.handleWindowSizeChange.bind(this));
+    this.window.addEventListener("resize", this.handleWindowSizeChange);
 
     // also listen for canvas events i guess because it matters or something i hate everything
     const canvas = hostElement.querySelector("canvas");
     if (canvas) {
-      canvas.addEventListener("blur", () => {
-        if (this.wmksClient) {
-          this.wmksClient.ungrab();
-        }
-      });
-
-      canvas.addEventListener("focus", () => {
-        if (this.wmksClient) {
-          this.wmksClient.grab();
-        }
-      })
+      const onBlur = () => this.wmksClient?.ungrab();
+      const onFocus = () => this.wmksClient?.grab();
+      canvas.addEventListener("blur", onBlur);
+      canvas.addEventListener("focus", onFocus);
+      this.removeCanvasListeners = () => {
+        canvas.removeEventListener("blur", onBlur);
+        canvas.removeEventListener("focus", onFocus);
+      };
     }
 
     // SDK 2.2.0 never forwards Caps Lock / Num Lock / Scroll Lock keypresses to the guest, so patch that
@@ -357,12 +370,53 @@ export class VmWareConsoleClientService implements ConsoleClientService {
   }
 
   private doPostDisconnectionConfig() {
-    this.document.removeEventListener("fullscreenchange", this.handleWindowSizeChange.bind(this));
-    this.document.removeEventListener("resize", this.handleWindowSizeChange.bind(this));
+    this.removeHostListeners();
   }
 
-  private handleWindowSizeChange() {
-    this._needsCanvasSizeUpdate.next();
+  private removeHostListeners() {
+    this.document.removeEventListener("fullscreenchange", this.handleWindowSizeChange);
+    this.document.removeEventListener("resize", this.handleWindowSizeChange);
+    this.window?.removeEventListener("resize", this.handleWindowSizeChange);
+    this.removeCanvasListeners?.();
+    this.removeCanvasListeners = undefined;
+  }
+
+  /**
+   * Fully releases the current WMKS client. `disconnect` alone leaves the SDK's widget, canvas, and event
+   * bindings on the host element, and the next client created there would inherit them.
+   */
+  private teardownWmksClient() {
+    this.removeHostListeners();
+
+    const client = this.wmksClient;
+    this.wmksClient = undefined;
+    if (!client) {
+      return;
+    }
+
+    try {
+      client.disconnect();
+      client.destroy();
+    }
+    catch (err) {
+      this.logger.log(LogLevel.WARNING, "Couldn't cleanly tear down the WMKS client.", err);
+    }
+  }
+
+  private shouldChangeResolution(settings: ConsoleUserSettings): boolean {
+    return settings.console.attemptRemoteSessionResize && !this.isViewOnly;
+  }
+
+  /**
+   * SDK 2.2.0 only reads changeResolution when the widget is created (it sets fitGuest from it); the resize requests
+   * themselves are gated by fitGuest, so both options have to follow the policy for a later change to take effect.
+   */
+  private applyResolutionPolicy(settings: ConsoleUserSettings) {
+    const enabled = this.shouldChangeResolution(settings);
+    // fitGuest first: changing changeResolution is what makes the SDK recalculate its size, and it only requests a
+    // resize when fitGuest is already on
+    this.wmksClient?.setOption("fitGuest", enabled);
+    this.wmksClient?.setOption("changeResolution", enabled);
   }
 
   private updateFromUserSettings(settings: ConsoleUserSettings) {
@@ -370,7 +424,7 @@ export class VmWareConsoleClientService implements ConsoleClientService {
       return;
     }
 
-    this.wmksClient.setOption("changeResolution", settings.console.attemptRemoteSessionResize);
+    this.applyResolutionPolicy(settings);
     this.wmksClient.setOption("rescale", settings.console.scaleToCanvasHostSize);
     this.wmksClient.updateScreen();
   }
