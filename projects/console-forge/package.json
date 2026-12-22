@@ -21,7 +21,6 @@
   },
   "sideEffects": false,
   "devDependencies": {
-    "@types/novnc__novnc": "~1.6.0",
     "raw-loader": "^4.0.2"
   }
 }
