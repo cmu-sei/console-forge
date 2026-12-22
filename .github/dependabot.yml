@@ -46,6 +46,12 @@ updates:
       # noVNC 1.6 stopped exporting lib/rfb, which the library imports; its peer range stops at < 1.6.0.
       - dependency-name: "@novnc/novnc"
         versions: [">= 1.6.0"]
+      # The 1.7 types drop the lib/rfb declaration; move them with noVNC.
+      - dependency-name: "@types/novnc__novnc"
+        versions: [">= 1.7.0"]
+      # zone.js can't patch Jasmine 7, so every spec fails; move jasmine-core and its types together by hand.
+      - dependency-name: "*jasmine*"
+        update-types: [version-update:semver-major]
       # @types/node follows the Node major CI builds on (node-version in build-and-test.yml); move it by hand with Node.
       - dependency-name: "@types/node"
         update-types: [version-update:semver-major]
